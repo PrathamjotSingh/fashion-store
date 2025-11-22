@@ -1,0 +1,377 @@
+import os
+import platform
+import mysql.connector
+import datetime
+
+mydb = mysql.connector.connect(
+    host="localhost",
+    user="root",
+    passwd="root",
+    database="fashion"
+)
+mycursor = mydb.cursor()
+
+
+def today_str():
+    now = datetime.datetime.now()
+    return now.strftime("%Y-%m-%d"), now
+
+def get_rate(product_id):
+    sql = "SELECT rate FROM product WHERE product_id = %s"
+    mycursor.execute(sql, (product_id,))
+    row = mycursor.fetchone()
+    return row[0] if row else None
+
+def get_instock(product_id):
+    sql = "SELECT Instock FROM stock WHERE item_id = %s"
+    mycursor.execute(sql, (product_id,))
+    row = mycursor.fetchone()
+    return row[0] if row else 0
+
+def set_stock(product_id, instock):
+    status = "Yes" if instock > 0 else "No"
+    sql = "UPDATE stock SET Instock = %s, status = %s WHERE item_id = %s"
+    mycursor.execute(sql, (instock, status, product_id))
+    mydb.commit()
+
+def ensure_stock_row(product_id):
+    sql = "SELECT item_id FROM stock WHERE item_id = %s"
+    mycursor.execute(sql, (product_id,))
+    if not mycursor.fetchone():
+        sql = "INSERT INTO stock (item_id, Instock, status) VALUES (%s, %s, %s)"
+        mycursor.execute(sql, (product_id, 0, "No"))
+        mydb.commit()
+
+
+def AddProduct():
+    pid = input("Enter the Product ID : ").strip()
+    pname = input("Enter the Product Name : ").strip()
+    brand = input("Enter the Product Brand Name : ").strip()
+    product_for = input("Enter Male/Female/Kids : ").strip()
+    season = input("Enter Winter/Summer : ").strip()
+    try:
+        rate = int(input("Enter the Rates for Product : ").strip())
+    except ValueError:
+        print("Invalid rate. Please enter a number.")
+        return
+
+    sql = """INSERT INTO product
+             (product_id, PName, brand, Product_for, Season, rate)
+             VALUES (%s, %s, %s, %s, %s, %s)"""
+    mycursor.execute(sql, (pid, pname, brand, product_for, season, rate))
+    mydb.commit()
+    ensure_stock_row(pid)
+
+    print("One product inserted.")
+
+def EditProduct():
+    pid = input("Enter product ID to be edited : ").strip()
+
+    sql = "SELECT * FROM product WHERE product_id = %s"
+    mycursor.execute(sql, (pid,))
+    res = mycursor.fetchall()
+    if not res:
+        print("No product found with that ID.")
+        return
+
+    for x in res:
+        print(x)
+    print("")
+
+    
+    valid_fields = {"PName", "brand", "Product_for", "Season", "rate"}
+    fld = input("Enter the field which you want to edit (PName/brand/Product_for/Season/rate) : ").strip()
+    if fld not in valid_fields:
+        print("Invalid field name.")
+        return
+
+    val = input("Enter the value you want to set : ").strip()
+
+    if fld == "rate":
+        try:
+            val = int(val)
+        except ValueError:
+            print("Rate must be a number.")
+            return
+
+    sql = f"UPDATE product SET {fld} = %s WHERE product_id = %s"
+    mycursor.execute(sql, (val, pid))
+    mydb.commit()
+
+    print("Editing done.")
+    print("After correction the record is : ")
+    mycursor.execute("SELECT * FROM product WHERE product_id = %s", (pid,))
+    res = mycursor.fetchall()
+    for x in res:
+        print(x)
+
+def DelProduct():
+    pid = input("Enter the Product ID to be deleted : ").strip()
+
+    for table, col in [
+        ("sales", "item_id"),
+        ("purchase", "item_id"),
+        ("stock", "item_id"),
+        ("product", "product_id"),
+    ]:
+        sql = f"DELETE FROM {table} WHERE {col} = %s"
+        mycursor.execute(sql, (pid,))
+        mydb.commit()
+
+    print("One item deleted.")
+
+def ViewProduct():
+    print("Display Menu: Select the category to display the data")
+    print("1. All Details")
+    print("2. Product Name")
+    print("3. Product Brand")
+    print("4. Product For")
+    print("5. Product Season")
+    print("6. Product ID")
+
+    try:
+        ch = int(input("Enter your choice to display : ").strip())
+    except ValueError:
+        print("Invalid choice.")
+        return
+
+    if ch == 1:
+        sql = "SELECT * FROM product"
+        mycursor.execute(sql)
+        res = mycursor.fetchall()
+        for x in res:
+            print(x)
+        return
+
+    var = None
+    val = None
+    if ch == 2:
+        var = "PName"
+        val = input("Enter the name of Product : ").strip()
+    elif ch == 3:
+        var = "brand"
+        val = input("Enter the name of Brand : ").strip()
+    elif ch == 4:
+        var = "Product_for"
+        val = input("Enter Male/Female/Kids : ").strip()
+    elif ch == 5:
+        var = "Season"
+        val = input("Enter the Season : ").strip()
+    elif ch == 6:
+        var = "product_id"
+        val = input("Enter the Product ID : ").strip()
+    else:
+        print("Enter correct choice...")
+        return
+
+    sql = f"SELECT * FROM product WHERE {var} = %s"
+    mycursor.execute(sql, (val,))
+    res = mycursor.fetchall()
+    for x in res:
+        print(x)
+
+
+def PurchaseProduct():
+    dt_str, now = today_str()
+    purchaseID = "P" + now.strftime("%Y%m%d%H%M%S")
+
+    itemId = input("Enter Product ID : ").strip()
+    try:
+        itemNo = int(input("Enter the number of Items : ").strip())
+    except ValueError:
+        print("Invalid number of items.")
+        return
+    if itemNo <= 0:
+        print("Number of items must be positive.")
+        return
+
+    rate = get_rate(itemId)
+    if rate is None:
+        print("Product not found.")
+        return
+
+    print("Rate is :", rate)
+    amount = rate * itemNo
+    print("Amount is :", amount)
+
+  
+    sql = """INSERT INTO purchase
+             (purchase_id, item_id, no_of_items, amount, purchase_date)
+             VALUES (%s, %s, %s, %s, %s)"""
+    mycursor.execute(sql, (purchaseID, itemId, itemNo, amount, dt_str))
+    mydb.commit()
+
+    ensure_stock_row(itemId)
+    current = get_instock(itemId)
+    new_instock = current + itemNo
+    set_stock(itemId, new_instock)
+
+    print("Items purchased and saved in database.")
+
+def ViewPurchase():
+    item = input("Enter Product Name : ").strip()
+    sql = """
+        SELECT product.product_id,
+               product.PName,
+               product.brand,
+               purchase.no_of_items,
+               purchase.purchase_date,
+               purchase.amount
+        FROM product
+        INNER JOIN purchase
+            ON product.product_id = purchase.item_id
+        WHERE product.PName = %s
+        ORDER BY purchase.purchase_date DESC
+    """
+    mycursor.execute(sql, (item,))
+    res = mycursor.fetchall()
+    for x in res:
+        print(x)
+
+def ViewStock():
+    item = input("Enter Product Name : ").strip()
+    sql = """
+        SELECT product.product_id,
+               product.PName,
+               stock.Instock,
+               stock.status
+        FROM stock
+        INNER JOIN product
+            ON product.product_id = stock.item_id
+        WHERE product.PName = %s
+    """
+    mycursor.execute(sql, (item,))
+    res = mycursor.fetchall()
+    for x in res:
+        print(x)
+
+
+def SaleProduct():
+    dt_str, now = today_str()
+    saleID = "S" + now.strftime("%Y%m%d%H%M%S")
+
+    itemId = input("Enter Product ID : ").strip()
+    try:
+        itemNo = int(input("Enter the number of Items : ").strip())
+    except ValueError:
+        print("Invalid number of items.")
+        return
+    if itemNo <= 0:
+        print("Number of items must be positive.")
+        return
+
+    rate = get_rate(itemId)
+    if rate is None:
+        print("Product not found.")
+        return
+
+    current_stock = get_instock(itemId)
+    print("Total items in stock are:", current_stock)
+    if itemNo > current_stock:
+        print("Not enough stock to complete the sale.")
+        return
+
+    try:
+        dis = int(input("Enter the discount (0-100) : ").strip())
+    except ValueError:
+        print("Invalid discount.")
+        return
+    if dis < 0 or dis > 100:
+        print("Discount must be between 0 and 100.")
+        return
+
+    saleRate = rate - (rate * dis / 100.0)
+    amount = itemNo * saleRate
+
+    # Insert sale
+    sql = """INSERT INTO sales
+             (sale_id, item_id, no_of_item_sold, sale_rate, amount, date_of_sale)
+             VALUES (%s, %s, %s, %s, %s, %s)"""
+    mycursor.execute(sql, (saleID, itemId, itemNo, saleRate, amount, dt_str))
+    mydb.commit()
+
+    # Update stock
+    new_instock = current_stock - itemNo
+    set_stock(itemId, new_instock)
+
+    print("Remaining items in stock are:", new_instock)
+    print("Sale completed.")
+
+def ViewSales():
+    item = input("Enter Product Name : ").strip()
+    sql = """
+        SELECT product.product_id,
+               product.PName,
+               product.brand,
+               sales.no_of_item_sold,
+               sales.date_of_sale,
+               sales.amount
+        FROM sales
+        INNER JOIN product
+            ON product.product_id = sales.item_id
+        WHERE product.PName = %s
+        ORDER BY sales.date_of_sale DESC
+    """
+    mycursor.execute(sql, (item,))
+    res = mycursor.fetchall()
+    for x in res:
+        print(x)
+
+
+def MenuSet(): 
+    print("Enter 1 : To Add Product ")
+    print("Enter 2 : To Edit Product ")
+    print("Enter 3 : To Delete Product ")
+    print("Enter 4 : To View Product ")
+    print("Enter 5 : To Purchase Product")
+    print("Enter 6 : To View Purchases")
+    print("Enter 7 : To View Stock Details")
+    print("Enter 8 : To Sell the item")
+    print("Enter 9 : To View Sales Details")
+
+    try:
+        userInput = int(input("Please Select An Above Option: ").strip())
+    except ValueError:
+        print("\nHey! That's not a number\n")
+        return
+
+    print("\n")
+    if userInput == 1:
+        AddProduct()
+    elif userInput == 2:
+        EditProduct()
+    elif userInput == 3:
+        DelProduct()
+    elif userInput == 4:
+        ViewProduct()
+    elif userInput == 5:
+        PurchaseProduct()
+    elif userInput == 6:
+        ViewPurchase()
+    elif userInput == 7:
+        ViewStock()
+    elif userInput == 8:
+        SaleProduct()
+    elif userInput == 9:
+        ViewSales()
+    else:
+        print("Enter correct choice...")
+
+def runAgain():
+    runAgn = input("\nWant to run again Y/n: ").strip()
+    while runAgn.lower() == 'y':
+       
+        if platform.system() == "Windows":
+            os.system('cls')
+        else:
+            os.system('clear')
+        MenuSet()
+        runAgn = input("\nWant to run again Y/n: ").strip()
+
+print("*" * 80)
+print("* * * * * * * Welcome to the Project of Fashion Store * * * * * * * ")
+print("* * * * Developed by: Neha Tyagi, PGT CS, KV no. 5 Jaipur : * * * * ")
+print("*" * 80)
+print("")
+MenuSet()
+runAgain()
